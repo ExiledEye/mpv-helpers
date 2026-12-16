@@ -1,10 +1,10 @@
 --[[
-    This file is part of mpv-lua-helpers
-    https://github.com/ExiledEye/mpv-lua-helpers
+    This file is part of mpv-helpers
+    https://github.com/ExiledEye/mpv-helpers
 
     confhelper.lua
     Author: Exiled Eye
-    Version: 1.0
+    Version: 1.1
     Description: Config file installer and loader helper.
 
     Copyright (c) 2026 Exiled Eye
@@ -12,55 +12,52 @@
     Refer to the LICENSE file for details.
 ]]
 
+local utils = require("mp.utils")
 local M = {}
 
 local function file_exists(path)
-    local f = io.open(path, "r")
-    if f then f:close() end
-    return f ~= nil
+    local info = utils.file_info(path)
+    return info ~= nil and info.is_file
 end
 
-local function install_conf(script_name, base)
-    local source = base .. "/" .. script_name .. ".conf"
+local function ensure_dir(dir_path)
+    local is_windows = package.config:sub(1, 1) == "\\"
+    local args = is_windows
+        and { "cmd", "/c", "mkdir", dir_path:gsub("/", "\\") }
+        or { "mkdir", "-p", dir_path }
 
-    local f = io.open(source, "r")
-    if not f then
-        source = base .. "/script-opts/" .. script_name .. ".conf"
-        f = io.open(source, "r")
-        if not f then
+    mp.command_native({
+        name = "subprocess",
+        playback_only = false,
+        capture_stdout = true,
+        capture_stderr = true,
+        args = args
+    })
+end
+
+local function install_conf(script_name, base, dest_folder)
+    if not base then
+        mp.msg.error("Could not determine script directory for " .. script_name)
+        return nil
+    end
+
+    local conf_name = script_name .. ".conf"
+    local source = utils.join_path(base, conf_name)
+
+    if not file_exists(source) then
+        source = utils.join_path(utils.join_path(base, "script-opts"), conf_name)
+        if not file_exists(source) then
             mp.msg.error("Could not find source config file in " .. base)
             return nil
         end
     end
-    f:close()
 
-    local clean_base = base:gsub("\\", "/")
-    local mpv_root = clean_base:match("^(.*)/scripts/")
-
-    local dest_folder
-    if mpv_root then
-        dest_folder = mpv_root .. "/script-opts"
-    else
-        local up_one = clean_base:match("^(.*)/[^/]+$")
-        local up_two = up_one and up_one:match("^(.*)/[^/]+$")
-        if up_two then
-            dest_folder = up_two .. "/script-opts"
-        else
-            dest_folder = mp.command_native({"expand-path", "~~/script-opts"}):gsub("\\", "/")
-        end
-    end
-
-    local dest_path = dest_folder .. "/" .. script_name .. ".conf"
+    local dest_path = utils.join_path(dest_folder, conf_name)
 
     mp.msg.info("Conf file source: " .. source)
     mp.msg.info("Conf file target folder: " .. dest_folder)
 
-    local is_windows = package.config:sub(1,1) == "\\"
-    if is_windows then
-        os.execute('mkdir "' .. dest_folder:gsub("/", "\\") .. '" 2>nul')
-    else
-        os.execute('mkdir -p "' .. dest_folder .. '"')
-    end
+    ensure_dir(dest_folder)
 
     local r = io.open(source, "rb")
     if not r then
@@ -85,26 +82,26 @@ end
 function M.run(script_name, opts)
     opts = opts or {}
     local base = mp.get_script_directory()
-    local options = require("mp.options")
+    local mp_options = require("mp.options")
 
-    local options_path = mp.command_native({"expand-path", "~~/script-opts"}):gsub("\\", "/")
-        .. "/" .. script_name .. ".conf"
+    local script_opts_dir = mp.command_native({"expand-path", "~~/script-opts"})
+    local options_path = utils.join_path(script_opts_dir, script_name .. ".conf")
 
     if not file_exists(options_path) then
         mp.msg.error("Missing " .. script_name .. ".conf in script-opts directory")
-        local installed_path = install_conf(script_name, base)
+        local installed_path = install_conf(script_name, base, script_opts_dir)
         if installed_path then
-            options.read_options(opts, script_name)
+            mp_options.read_options(opts, script_name)
             mp.osd_message(script_name .. ".conf automatically installed. Configure the script and restart mpv.", 10)
         else
             mp.osd_message("Failed to install " .. script_name .. ".conf. Check console for more information.", 10)
             mp.msg.error("Failed to install " .. script_name .. ".conf. Consider installing it manually. Running with defaults for this session.")
         end
     else
-        options.read_options(opts, script_name)
+        mp_options.read_options(opts, script_name)
     end
 
-    return opts
+    return opts, options_path
 end
 
 return M
